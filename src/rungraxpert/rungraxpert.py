@@ -180,7 +180,6 @@ def convert_fits_shape(data: np.ndarray, reference_shape: tuple) -> np.ndarray:
     representation is (H,W,3).
 
     Convert only when necessary.
-
     """
 
     if data.shape == reference_shape:
@@ -273,6 +272,7 @@ def report_range(name: str, data: np.ndarray) -> None:
     print(f"  max     = {np.nanmax(data):.8g}")
     print(f"  0.1%    = {np.percentile(data, 0.1):.8g}")
     print(f"  1%      = {np.percentile(data, 1):.8g}")
+    print(f"  mean    = {np.mean(data):.8g}")
     print(f"  median  = {np.median(data):.8g}")
     print(f"  99%     = {np.percentile(data, 99):.8g}")
     print(f"  99.9%   = {np.percentile(data, 99.9):.8g}")
@@ -478,14 +478,8 @@ def main() -> None:
 
     original_norm = original_float / UINT16_MAX
 
-    print()
-    print("Numerical domains:")
-
-    print(
-        f"  Original normalized: {np.nanmin(original_norm):.8f} ... {np.nanmax(original_norm):.8f}"
-    )
-
-    print(f"  Background:          {np.nanmin(background):.8f} ... {np.nanmax(background):.8f}")
+    report_range("NORMALIZED ORIGINAL", original_norm)
+    report_range("BACKGROUND", background)
 
     # ========================================================
     # STEP 3A
@@ -502,14 +496,9 @@ def main() -> None:
     # ========================================================
 
     background_mean: float = np.mean(background)
-
-    print()
-    print("GraXpert background mean:")
-    print(f"  {background_mean:.10f}")
-
     corrected_float = original_norm - background + background_mean
+    report_range("CORRECTED BEFORE CLIPPING", corrected_float)
     corrected_float = np.clip(corrected_float, 0.0, 1.0)
-
     report_range("CORRECTED", corrected_float)
 
     # ========================================================
@@ -589,6 +578,12 @@ def main() -> None:
         print(f"  {corrected}")
 
     print()
+
+    # Delete .fits files
+    for path in (graxpert_output, graxpert_background):
+        if path.exists():
+            path.unlink()
+
 
 
 def cli() -> None:

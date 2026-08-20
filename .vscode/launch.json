@@ -14,10 +14,10 @@
             "args": "${command:pickArgs}"
         },
         {
-            "name": "Python Debugger: Test starsep",
+            "name": "Python Debugger: Test rungraxpert",
             "type": "debugpy",
             "request": "launch",
-            "program": "./src/starsep/starsep.py",
+            "program": "./src/rungraxpert/rungraxpert.py",
             "console": "integratedTerminal",
             "args": "./Tests/C59A0379-Rendered_pano_fisheye-equi.tif"
         }

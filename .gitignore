@@ -1,7 +1,6 @@
 *cache*
 .venv
 build/
-dist/
 *.egg-info
 .conda
 *.code-workspace
