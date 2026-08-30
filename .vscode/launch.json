@@ -14,12 +14,60 @@
             "args": "${command:pickArgs}"
         },
         {
-            "name": "Python Debugger: Test rungraxpert",
+            "name": "Python Debugger: Test rungraxpert test_sky.tif",
             "type": "debugpy",
             "request": "launch",
             "program": "./src/rungraxpert/rungraxpert.py",
             "console": "integratedTerminal",
-            "args": "./Tests/C59A0379-Rendered_pano_fisheye-equi.tif"
+            "args": "./Tests/test_sky.tif"
+        },
+        {
+            "name": "Python Debugger: Test rungraxpert test_sky_lzw.tif",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "./src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": "./Tests/test_sky_lzw.tif"
+        },
+        {
+            "name": "Python Debugger: rungraxpert --no-interactive",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": ["--no-interactive", "./Tests/test_sky.tif"]
+        },
+        {
+            "name": "Python Debugger: rungraxpert --quiet",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": ["--quiet", "./Tests/test_sky.tif"]
+        },
+        {
+            "name": "Python Debugger: rungraxpert --quiet --no-interactive",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": ["-q", "--no-interactive", "./Tests/test_sky.tif"]
+        },
+        {
+            "name": "Python Debugger: rungraxpert --help",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": ["-h"]
+        },
+        {
+            "name": "Python Debugger: rungraxpert --version",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": ["--version"]
         }
     ]
 }

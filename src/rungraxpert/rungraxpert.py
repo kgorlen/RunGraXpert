@@ -1,167 +1,238 @@
 """
-                         STITCHED TIFF
-                              │
-                 ┌────────────┴────────────┐
-                 │                         │
-                 ▼                         │
-              StarNet #1                   │
-                 │                         │
-                 ▼                         │
-             STARLESS 1                    │
-                 │                         │
-                 ▼                         │
-             GraXpert                      │
-                 │                         │
-                 ▼                         │
-              GRADIENT                     │
-                 │                         │
-                 └────────────┐            │
-                              ▼            ▼
-                           STITCHED - GRADIENT
-                                   │
-                                   ▼
-                               CORRECTED
-                                   │
-                                   ▼
-                              StarNet #2
-                                   │
-                    ┌──────────────┼──────────────┐
-                    │              │              │
-                    ▼              ▼              ▼
-                STARLESS 2      STARS 2         MASK 2
-                             Screen blend   Linear Dodge
-                                            (Add) blend
+rungraxpert: Command-line wrapper for GraXpert.
 """
 
 import argparse
+import os
+import platform
 import subprocess
 import sys
 import tempfile
+import time
+from itertools import count
 from pathlib import Path
+from typing import NoReturn
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+"""Path to directory containing this Python script."""
+sys.path.append(str(SCRIPT_DIR))
+"""Allow runstarnet CLI to import modules from script directory."""
+
+# pylint: disable=wrong-import-position
 import numpy as np
 import tifffile
+from __init__ import __version__  # pylint: disable=no-name-in-module
 from astropy.io import fits  # type: ignore[import-untyped]
+from skimage import util
 
-# ============================================================
-# CONSTANTS
-# ============================================================
+# pylint: enable=wrong-import-position
 
-UINT16_MAX: float = 65535.0
-"""16-bit unsigned int to normalized float conversion factor."""
-STARNET = Path(r"C:\Program Files\StarNet2\bin\starnet2.exe")
-"""Path to the StarNet2 executable."""
-GRAXPERT = Path.home() / "AppData" / "Local" / "Programs" / "GraXpert" / "GraXpert.exe"
+# Global Constants
+
+SCRIPT_NAME: str = os.path.basename(__file__).split(".")[0]
+"""Name of this script without .py extension."""
+GRAXPERT: Path
 """Path to the GraXpert executable."""
 
 
-def run_program(command: list[str], description: str) -> None:
-    """
-    Run an external program and raise an error if it fails.
-
-    Args:
-        command (list[str]): Command to run and arguments.
-        description (str): Description of the program being run.
-
-    Raises:
-        RuntimeError: If the program fails to run.
-    """
-    print()
-    print("=" * 72)
-    print(description)
-    print("=" * 72)
-
-    print(" ".join(f'"{x}"' if " " in str(x) else str(x) for x in command))
-
-    print()
-
-    result = subprocess.run(command)  # noqa: PLW1510
-
-    if result.returncode != 0:
-        raise RuntimeError(f"{description} failed (exit code {result.returncode})")
+# Global Variables
+ARGS: argparse.Namespace
+"""Parsed command-line arguments."""
 
 
-def read_tiff(path: Path) -> np.ndarray:
-    """
-    Read TIFF image file date and return as numpy array.
+def print_msg(msg: str = "") -> None:
+    """Print message if not in quiet mode."""
 
-    Args:
-        path (Path): TIFF file path.
+    if not ARGS.quiet:
+        print(msg)
+
+
+def cleanup_and_exit(status: int = 0) -> NoReturn:
+    """Clean up and exit with the given status code."""
+    print_msg(f"{SCRIPT_NAME} finished.")
+    if ARGS.interactive:
+        input("Press Enter to exit ...")
+
+    sys.exit(status)
+
+
+def fatal_error(msg: str) -> NoReturn:
+    """Print a CRITICAL message and sys.exit(1)."""
+    print(f"CRITICAL - {msg}; exiting.", file=sys.stderr)
+    cleanup_and_exit(1)
+
+
+def set_graxpert_path() -> None:
+    """Set GRAXPERT to executable path.
 
     Raises:
-        ValueError: If no image data is found.
-
-    Returns:
-        np.ndarray: Image data as a numpy array.
-    """
-    data = tifffile.imread(path)
-
-    if data is None:
-        raise ValueError(f"No image data found in:\n{path}")
-
-    print(f"Reading {path.name}: shape={data.shape}, dtype={data.dtype}")
-
-    return data
-
-
-def write_tiff(path: Path, data: np.ndarray, compression=None):
-    """
-    Write float32 image data as 16-bit TIFF.
-
-    compression=None is intentional.
-
-    GraXpert 3.0.2 cannot read the LZW TIFF produced by
-    StarNet2 unless its bundled environment has imagecodecs.
+        FileNotFoundError: GRAXPERT_PATH environment variable set, but file does not exist.
+        OSError: Unsupported operating system.
+        FileNotFoundError: GraXpert executable not found at default location.
     """
 
-    data = np.asarray(data, dtype=np.float32)
+    global GRAXPERT
 
-    if not np.all(np.isfinite(data)):
-        raise ValueError(f"{path.name}: image contains NaN or infinite values")
+    # 1. Check if an environment variable is set (allows custom overrides on any OS)
+    if env_path := os.environ.get("GRAXPERT_PATH"):
+        path = Path(env_path)
+        if path.exists():
+            GRAXPERT = path
+            return
+        raise FileNotFoundError(
+            f"GRAXPERT_PATH environment variable set to '{path}', but file does not exist."
+        )
 
-    data = np.clip(data, 0.0, UINT16_MAX)
+    # 2. Detect Operating System and set default paths
+    system = platform.system()
 
-    output = np.rint(data).astype(np.uint16)
-
-    if output.ndim == 3 and output.shape[-1] == 3:
-        photometric = "rgb"
+    if system == "Windows":
+        # Standard user-level install directory for GraXpert on Windows
+        default_path = (
+            Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+            / "Programs"
+            / "GraXpert"
+            / "GraXpert.exe"
+        )
+    elif system == "Darwin":  # macOS
+        default_path = Path("/Applications/GraXpert.app/Contents/MacOS/GraXpert")
+    elif system == "Linux":  # Linux
+        default_path = Path.home() / ".local" / "bin" / "GraXpert"
     else:
-        photometric = "minisblack"
+        raise OSError(f"Unsupported operating system: {system}. Please set GRAXPERT_PATH manually.")
 
-    tifffile.imwrite(path, output, photometric=photometric, compression=compression)
+    if not default_path.exists():
+        raise FileNotFoundError(
+            f"GraXpert executable not found at default location: {default_path}\n"
+            "Please install GraXpert there or set the GRAXPERT_PATH environment variable."
+        )
 
-    print(f"Wrote {path.name}: shape={output.shape}, dtype=uint16")
+    GRAXPERT = default_path
+    return
+
+
+def output_files(infile: Path, *outfiles: Path) -> list[Path]:
+    """Return output filename list based on the input file name."""
+
+    out_files: list[Path] = list(outfiles)
+    """Updated list of output file paths."""
+
+    # Handle existing output file
+
+    for f in out_files:
+        if f.exists():
+            if ARGS.interactive:
+                print(f"Output file already exists:{f}", file=sys.stderr)
+            break
+    else:
+        return out_files  # No output files already exist
+
+    # At least one output file exists
+    while True:
+        choice = (
+            input("Choose: (O)verwrite, (N)ew unique file, (A)bort: ").strip().upper()
+            if ARGS.interactive
+            else "N"
+        )
+
+        if choice == "O":
+            break
+
+        elif choice == "N":
+            for i in count(1):
+                for f in out_files:
+                    base, ext = os.path.splitext(f)
+                    candidate = f"{base}_{i}{ext}"
+                    if os.path.exists(candidate):
+                        break
+                else:
+                    out_files = [
+                        Path(f"{os.path.splitext(f)[0]}_{i}{os.path.splitext(f)[1]}")
+                        for f in out_files
+                    ]
+                    return out_files
+
+        elif choice == "A":
+            cleanup_and_exit(1)
+
+        else:
+            print("Invalid choice. Please enter O, N, or A.", file=sys.stderr)
+
+    return out_files
+
+
+def prompt_for_options() -> None:
+    """Prompt for options in interactive mode."""
+
+    # Prompt for smoothing
+    while True:
+        s = input("Enter strength of smoothing, 0.0 (none) to 1 (maximum) [0.5]: ").strip()
+        if not s:
+            break  # Use default
+        try:
+            sval = float(s)
+        except ValueError:
+            print("Invalid, please enter a number between 0.0 and 1.0.")
+            continue
+        if not (0.0 <= sval <= 1.0):
+            print("Smoothing must be between 0.0 and 1.0.")
+            continue
+        ARGS.smoothing = sval
+        break
+
+    # Prompt for background
+    while True:
+        bg = input("Save the generated background model? (y/n) [n]: ").strip().lower()
+        if not bg:
+            break  # Use default
+        if bg in ("y", "yes"):
+            ARGS.background = True
+            break
+        if bg in ("n", "no", ""):
+            ARGS.background = False
+            break
+        print("Please enter 'y' or 'n'.")
 
 
 def read_fits(path: Path) -> np.ndarray:
     """
-    Read FITS image data
+    Read FITS image data.
+
+    GraXpert can briefly leave the output file locked on Windows immediately after
+    the process exits. Retry a few times for the transient WinError 32 condition
+    before surfacing the exception.
 
     Args:
         path (Path): Path to the FITS file.
 
     Raises:
         ValueError: If no image data is found.
+        PermissionError: If the FITS file remains locked after retries.
 
     Returns:
         np.ndarray: Image data as a numpy array.
     """
+    data = None
 
-    data = fits.getdata(path, ext=0)
+    for attempt in range(1, 11):
+        try:
+            data = fits.getdata(path, ext=0, memmap=False)
+            break
+        except PermissionError as exc:
+            winerror = getattr(exc, "winerror", None)
+            message = str(exc).lower()
+            if winerror != 32 and "being used by another process" not in message:
+                raise
+
+            time.sleep(0.25 * attempt)
+            continue
+    else:
+        raise PermissionError
 
     if data is None:
         raise ValueError(f"No image data found in:\n{path}")
 
     data = np.asarray(data, dtype=np.float32)
-
-    print(
-        f"Reading {path.name}: "
-        f"shape={data.shape}, "
-        f"dtype={data.dtype}, "
-        f"min={np.nanmin(data):.8g}, "
-        f"max={np.nanmax(data):.8g}"
-    )
-
     return data
 
 
@@ -176,12 +247,14 @@ def convert_fits_shape(data: np.ndarray, reference_shape: tuple) -> np.ndarray:
     Returns:
         np.ndarray: Converted image data.
 
-    GraXpert stores RGB FITS as (3,H,W), while our TIFF
+    GraXpert stores RGB FITS as (3,H,W), while TIFF
     representation is (H,W,3).
 
-    Convert only when necessary.
+    Raises:
+        ValueError: If the image dimensions do not match.
     """
 
+    # Convert only when necessary.
     if data.shape == reference_shape:
         return data
 
@@ -191,8 +264,6 @@ def convert_fits_shape(data: np.ndarray, reference_shape: tuple) -> np.ndarray:
         and data.shape[1:] == reference_shape[:2]
         and reference_shape[-1] == 3
     ):
-        print("Converting FITS RGB layout (3,H,W) -> (H,W,3)")
-
         return np.moveaxis(data, 0, -1)
 
     raise ValueError(
@@ -200,106 +271,55 @@ def convert_fits_shape(data: np.ndarray, reference_shape: tuple) -> np.ndarray:
     )
 
 
-def decompress_tiff(input_path: Path, output_path: Path) -> None:
-    """
-    Decompress TIFF image file
-
-    Args:
-        input_path (Path): Compressed TIFF file.
-        output_path (Path): Decompressed TIFF file.
-
-    This requires imagecodecs in Python environment.
-    """
-    print()
-    print("Reading StarNet2 LZW TIFF...")
-    data = read_tiff(input_path)
-    print("Rewriting StarNet2 result as uncompressed TIFF...")
-    write_tiff(output_path, data, compression=None)
-
-
-def run_starnet(
-    input_path: Path,
-    starless_path: Path,
-    stars_path: Path | None = None,
-    mask_path: Path | None = None,
-) -> None:
-    """
-    Run StarNet2 and decompress the output.
-
-    Args:
-        input_path (Path): Path to the input TIFF file.
-        starless_path (Path): Path to the output starless TIFF file.
-        stars_path (Path): Path to the output stars TIFF file (Optional).
-        mask_path (Path): Path to the output mask TIFF file (Optional).
+def main() -> None:
+    """Run GraXpert CLI on input TIFF file and convert FITS output to TIFF.
 
     Raises:
-        RuntimeError: If StarNet2 fails to create the temporary LZW file.
-
-    StarNet2 always writes LZW-compressed TIFF.
+        FileNotFoundError: GraXpert not found.
+        FileNotFoundError: Input file not found.
+        ValueError: Input file is not a valid TIFF file.
+        RuntimeError: Failed to generate GraXpert output.
     """
-
-    cmd: list[str] = [
-        str(STARNET),
-        "-i",
-        str(input_path),
-        "-o",
-        str(starless_path),
-    ]
-
-    if stars_path is not None:
-        cmd.extend(["-n", str(stars_path)])
-    if mask_path is not None:
-        cmd.extend(["-m", str(mask_path)])
-
-    run_program(cmd, f"StarNet2: {starless_path.name}")
-
-    if not starless_path.exists():
-        raise RuntimeError("StarNet2 did not create output file")
-
-
-def report_range(name: str, data: np.ndarray) -> None:
-    """Report image data statistics.
-
-    Args:
-        name (str): Image data name.
-        data (np.ndarray): Image data.
-    """
-    data = np.asarray(data, dtype=np.float32)
-
-    print()
-    print(name)
-    print(f"  min     = {np.nanmin(data):.8g}")
-    print(f"  max     = {np.nanmax(data):.8g}")
-    print(f"  0.1%    = {np.percentile(data, 0.1):.8g}")
-    print(f"  1%      = {np.percentile(data, 1):.8g}")
-    print(f"  mean    = {np.mean(data):.8g}")
-    print(f"  median  = {np.median(data):.8g}")
-    print(f"  99%     = {np.percentile(data, 99):.8g}")
-    print(f"  99.9%   = {np.percentile(data, 99.9):.8g}")
-
-
-# ============================================================
-# MAIN
-# ============================================================
-
-
-def main() -> None:
-
-    parser = argparse.ArgumentParser(
-        description=("Milky Way star/starless processing using StarNet2, GraXpert AI and NumPy.")
-    )
-
-    parser.add_argument("input", type=Path, help="Input stitched 16-bit TIFF")
+    parser = argparse.ArgumentParser(description=("Command-line wrapper for GraXpert"))
 
     parser.add_argument(
-        "--keep-temp",
-        action="store_true",
-        help=("Keep preliminary starless and corrected TIFF files"),
+        "--background",
+        "--bg",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Save the generated background model, default --no-background",
     )
+    parser.add_argument(
+        "-i",
+        "--interactive",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Prompt for background and smoothing options, default --interactive",
+    )
+    parser.add_argument(
+        "-q",
+        "--quiet",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Suppress non-error output, default --no-quiet",
+    )
+    parser.add_argument(
+        "--smoothing",
+        type=float,
+        help="Adjust the strength of smoothing, ranging from 0.0 (no smoothing) to 1 (maximum smoothing)",
+    )
+    parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("input", type=Path, nargs=1, help="16-bit TIFF image input file")
 
-    args = parser.parse_args()
+    global ARGS
+    ARGS = parser.parse_args()
     """Parsed command-line arguments."""
-    input_path: Path = args.input.resolve()
+
+    print_msg(f"GraXpert Wrapper Version {__version__}")
+
+    set_graxpert_path()
+
+    input_path: Path = ARGS.input[0].resolve()
     """Path to the input TIFF file."""
 
     if not input_path.exists():
@@ -308,297 +328,112 @@ def main() -> None:
     if input_path.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Input must be a TIFF file.")
 
-    if not STARNET.exists():
-        raise FileNotFoundError(f"StarNet2 not found:\n{STARNET}")
-
-    if not GRAXPERT.exists():
-        raise FileNotFoundError(f"GraXpert not found:\n{GRAXPERT}")
+    if ARGS.interactive:
+        prompt_for_options()
 
     workdir: Path = input_path.parent
     stem: str = input_path.stem
-
-    starless1: Path = workdir / f"{stem}_starless1.tif"
-    """Path to starless image input to GraXpert."""
-    graxpert_output: Path = workdir / f"{stem}_graxpert.fits"
-    """Path to GraXpert output file with gradient removed (not used)."""
-    graxpert_background: Path = workdir / f"{stem}_graxpert_background.fits"
-    """Path to GraXpert background (gradient) file."""
-    gradient_tif: Path = workdir / f"{stem}_gradient.tif"
-    """Path to gradient TIFF file for inspection."""
-    corrected: Path = workdir / f"{stem}_corrected.tif"
-    """Path to input image with gradient removed."""
-    starless: Path = workdir / f"{stem}_starless.tif"
-    """Path to final starless image."""
-    stars: Path = workdir / f"{stem}_stars.tif"
-    """Path to extracted stars image for Ps Screen blend mode."""
-    starmask: Path = workdir / f"{stem}_starmask.tif"
-    """Path to corrected image - starless image for Ps Linear Dodge (Add) blend mode."""
-
-    original_16: np.ndarray
-    """Original image as uint16 array."""
-    background: np.ndarray
-    """GraXpert background as normalized float32 array."""
-    original_float: np.ndarray
-    """Original image as unnormalized float32 array."""
-    original_norm: np.ndarray
-    """Original image as normalized float32 array."""
+    input_shape: tuple[int, ...]
+    """Shape of the input TIFF file."""
+    corrected_tif: Path = workdir / f"{stem}_graxpert.tif"
+    """Path to TIFF file with background removed."""
+    background_tif: Path = workdir / f"{stem}_graxpert_background.tif"
+    """Path to TIFF file containing the generated background model."""
     corrected_float: np.ndarray
     """Original image with background removed as normalized float32 array."""
-    gradient_16: np.ndarray
-    """Gradient image as uint16 array."""
-    corrected_16: np.ndarray
-    """Corrected image as uint16 array."""
+    background_float: np.ndarray
+    """Generated background model as normalized float32 array."""
 
-    print()
-    print("=" * 72)
-    print("MILKY WAY STAR / STARLESS PROCESSOR")
-    print("=" * 72)
-
-    print(f"Input:\n  {input_path}")
-    print(f"\nStarNet2:\n  {STARNET}")
-    print(f"\nGraXpert:\n  {GRAXPERT}")
-
-    # ========================================================
-    # READ ORIGINAL
-    # ========================================================
-
-    original_16 = read_tiff(input_path)
-
-    # --------------------------------------------------------
-    # This workflow assumes 16-bit TIFF.
-    # This is important because GraXpert
-    # converts uint16 to value / 65535.
-    # --------------------------------------------------------
-
-    if original_16.dtype != np.uint16:
-        raise ValueError(
-            f"This program expects a 16-bit unsigned TIFF.\nActual dtype: {original_16.dtype}"
-        )
-
-    if original_16.ndim not in (2, 3):
-        raise ValueError(f"Unsupported image dimensions:\n{original_16.shape}")
-
-    print(
-        f"\nOriginal image:"
-        f"\n  shape = {original_16.shape}"
-        f"\n  dtype = {original_16.dtype}"
-        f"\n  min   = {original_16.min()}"
-        f"\n  max   = {original_16.max()}"
-    )
-
-    # ========================================================
-    # STEP 1
-    #
-    # ORIGINAL -> STARNET -> STARLESS with BACKGROUND
-    #
-    # This image is used only to let GraXpert estimate
-    # the background without stars.
-    # ========================================================
+    corrected_tif, background_tif = output_files(input_path, corrected_tif, background_tif)
 
     with tempfile.TemporaryDirectory() as temp_dir:
-        temp_file_path: Path = Path(temp_dir) / "starless_temp.tif"
-        run_starnet(input_path, temp_file_path)
-        decompress_tiff(temp_file_path, starless1)
+        corrected_fits: Path = Path(temp_dir) / f"{stem}_graxpert.fits"
+        """Path to GraXpert FITS output file with background removed."""
+        background_fits: Path = Path(temp_dir) / f"{stem}_graxpert_background.fits"
+        """Path to GraXpert FITS output file containing the generated background model."""
 
-    # ========================================================
-    # STEP 2
-    #
-    # STARLESS + BACKGROUND -> GRAXPERT
-    #
-    # GraXpert generates:
-    #
-    #   _graxpert.fits
-    #   _graxpert_background.fits
-    #
-    # The latter is the background model.
-    # ========================================================
+        with tifffile.TiffFile(input_path) as tif:
+            if tif.pages[0].dtype != np.uint16:
+                raise ValueError(
+                    f"GraXpert requires 16-bit unsigned TIFF, actual dtype: {tif.pages[0].dtype}"
+                )
 
-    # Remove stale output files.
+            input_shape = tif.pages[0].shape
+            if len(input_shape) not in (2, 3):
+                raise ValueError(f"Unsupported image dimensions:\n{input_shape}")
 
-    for path in (graxpert_output, graxpert_background):
-        if path.exists():
-            path.unlink()
+            # If original is grayscale, make it H,W,1.
+            if len(input_shape) == 2:
+                input_shape = input_shape + (1,)
 
-    run_program(
-        [
+            # GraXpert requires an uncompressed TIFF
+            if tif.pages[0].compression != tifffile.COMPRESSION.NONE:
+                data = tifffile.imread(input_path)
+                input_path = Path(temp_dir) / f"{stem}_uncompressed.tif"
+                tifffile.imwrite(input_path, data, compression='none')
+
+        cmd: list[str] = [
             str(GRAXPERT),
-            str(starless1),
+            str(input_path),
             "-cli",
             "-correction",
             "Subtraction",
-            "-bg",
             "-output",
-            str(workdir / f"{stem}_graxpert"),
-        ],
-        "GraXpert AI background extraction",
-    )
+            str(corrected_fits.with_suffix("")),
+        ]
 
-    if not graxpert_background.exists():
-        raise RuntimeError(
-            f"GraXpert did not create the expected background model:\n{graxpert_background}"
-        )
+        if ARGS.background:
+            cmd.extend(["-bg"])
 
-    print()
-    print("GraXpert background:")
-    print(f"  {graxpert_background}")
+        if ARGS.smoothing is not None:
+            cmd.extend(["-smoothing", str(ARGS.smoothing)])
 
-    if graxpert_output.exists():
-        print("GraXpert corrected image:")
-        print(f"  {graxpert_output}")
+        print_msg(f"Running: {' '.join(cmd)} ...")
+        result = subprocess.run(cmd, check=False)
+        if result.returncode != 0:
+            fatal_error(f"GraXpert failed with return code {result.returncode}")
+            if not corrected_fits.exists():
+                raise RuntimeError("Failed to generate GraXpert output.")
 
-    # ========================================================
-    # STEP 3
-    #
-    # READ GRAXPERT BACKGROUND
-    # ========================================================
+        corrected_float = read_fits(corrected_fits)
+        corrected_float = convert_fits_shape(corrected_float, input_shape)
 
-    background = read_fits(graxpert_background)
+        if ARGS.background:
+            background_float = read_fits(background_fits)
+            background_float = convert_fits_shape(background_float, input_shape)
+            background_fits.unlink()
 
-    # If original is grayscale, make it H,W,1.
+    # FITS files can contain NaN values or unusual floating-point ranges.
+    corrected_float = np.nan_to_num(corrected_float, posinf=1.0, neginf=0.0)
 
-    if original_16.ndim == 2:
-        original_float = original_16.astype(np.float32)[:, :, np.newaxis]
+    # Scale the data appropriately for a TIFF file. If FITS is 32-bit float
+    # or 16-bit, convert it safely using skimage.img_as_uint for 16-bit
+    # TIFFs.
+    tiff_data = util.img_as_uint(corrected_float)
 
-    else:
-        original_float = original_16.astype(np.float32)
+    # Save as a compressed TIFF file
+    tifffile.imwrite(corrected_tif, tiff_data, compression="deflate")
+    print_msg(f"Generated corrected image: {corrected_tif}")
 
-    # Match FITS shape to our image.
-
-    background = convert_fits_shape(background, original_float.shape)
-
-    # ========================================================
-    # NUMERICAL DOMAIN
-    #
-    # GraXpert converts uint16 TIFF to:
-    #
-    #       float32 / 65535
-    #
-    # Therefore we do exactly the same.
-    # ========================================================
-
-    original_norm = original_float / UINT16_MAX
-
-    report_range("NORMALIZED ORIGINAL", original_norm)
-    report_range("BACKGROUND", background)
-
-    # ========================================================
-    # STEP 3A
-    #
-    # APPLY EXACT GRAXPERT SUBTRACTION
-    #
-    # GraXpert source:
-    #
-    #   mean = np.mean(background)
-    #
-    #   image = image - background + mean
-    #
-    #   clip 0..1
-    # ========================================================
-
-    background_mean: float = np.mean(background)
-    corrected_float = original_norm - background + background_mean
-    report_range("CORRECTED BEFORE CLIPPING", corrected_float)
-    corrected_float = np.clip(corrected_float, 0.0, 1.0)
-    report_range("CORRECTED", corrected_float)
-
-    # ========================================================
-    # SAVE GRADIENT
-    #
-    # This is only for inspection/use in Photoshop/etc.
-    # It is converted from 0..1 to 16-bit TIFF.
-    # ========================================================
-
-    gradient_16 = np.clip(background, 0.0, 1.0) * UINT16_MAX
-
-    write_tiff(gradient_tif, gradient_16, compression='lzw')
-
-    # ========================================================
-    # SAVE CORRECTED IMAGE
-    # ========================================================
-
-    corrected_16 = corrected_float * UINT16_MAX
-
-    # Remove grayscale channel dimension.
-
-    if corrected_16.ndim == 3 and corrected_16.shape[-1] == 1:
-        corrected_16 = corrected_16[:, :, 0]
-
-    write_tiff(corrected, corrected_16, compression='lzw')
-
-    # ========================================================
-    # STEP 4
-    #
-    # CORRECTED ORIGINAL -> STARNET -> FINAL STARLESS, STARS, and STARMASK.
-    # ========================================================
-
-    run_starnet(corrected, starless, stars, starmask)
-
-    print()
-    print("=" * 72)
-    print("STATISTICS")
-    print("=" * 72)
-
-    starless_data: np.ndarray = read_tiff(starless).astype(np.float32)
-    report_range("STARLESS", starless_data / 65535.0)
-
-    stars_data: np.ndarray = read_tiff(stars).astype(np.float32)
-    report_range("STARS", stars_data / 65535.0)
-
-    starmask_data: np.ndarray = read_tiff(starmask).astype(np.float32)
-    report_range("STARMASK", starmask_data / 65535.0)
-
-    # ========================================================
-    # COMPLETE
-    # ========================================================
-
-    print()
-    print("=" * 72)
-    print("PROCESSING COMPLETE")
-    print("=" * 72)
-
-    print()
-    print("Final starless:")
-    print(f"  {starless}")
-
-    print()
-    print("Final stars:")
-    print(f"  {stars}")
-
-    print()
-    print("Final starmask:")
-    print(f"  {starmask}")
-
-    print()
-    print("GraXpert gradient:")
-    print(f"  {gradient_tif}")
-
-    if args.keep_temp:
-        print()
-        print("Corrected original:")
-        print(f"  {corrected}")
-
-    print()
-
-    # Delete .fits files
-    for path in (graxpert_output, graxpert_background):
-        if path.exists():
-            path.unlink()
-
+    if ARGS.background:
+        background_float = np.nan_to_num(background_float, posinf=1.0, neginf=0.0)  # type: ignore
+        tiff_data = util.img_as_uint(background_float)
+        tifffile.imwrite(background_tif, tiff_data, compression="deflate")
+        print_msg(f"Generated background image: {background_tif}")
 
 
 def cli() -> None:
     """Command-line interface."""
     try:
         main()
+        cleanup_and_exit(0)
 
     except KeyboardInterrupt:
-        print("\nCancelled.")
+        print("\nCancelled.", file=sys.stderr)
         sys.exit(1)
 
-    except Exception as exc:  # noqa: BLE001
-        print("\nERROR:", file=sys.stderr)
-        print(str(exc), file=sys.stderr)
-        sys.exit(1)
+    except Exception as e:  # noqa: BLE001
+        fatal_error(str(e))
 
 
 if __name__ == "__main__":

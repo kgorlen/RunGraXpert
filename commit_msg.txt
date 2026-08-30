@@ -1,0 +1,6 @@
+__version__ = "0.3.0"
+
+Remove StarNet processing -- does not improve results.
+
+main():
+- Add --background, --interactive, --quiet, --smoothing, and --version options.
