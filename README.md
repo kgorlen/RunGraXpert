@@ -50,31 +50,11 @@ See [pipx](https://pypi.org/project/pipx/).
 
 See [GraXpert Documentation](https://graxpert.com/docs/).
 
-## Install **rungraxpert** from `.whl` package
+## Install **rungraxpert**
 
-<pre>
-<code>pipx install <i>path</i>\rungraxpert-<i>version</i>-py3-none-any.whl</code>
-</pre>
-
-For example:
-
-<pre>
-<code>pipx install <i>path</i>\rungraxpert-1.0.1-py3-none-any.whl</code>
-</pre>
-
-## Install **rungraxpert** from `.tar.gz` package
-
-Alternatively, install **rungraxpert** from a `.tar.gz` package file:
-
-<pre>
-<code>pipx install <i>path</i>\rungraxpert-<i>version</i>.tar.gz</code>
-</pre>
-
-For example:
-
-<pre>
-<code>pipx install <i>path</i>\rungraxpert-1.0.1-.tar.gz</code>
-</pre>
+```
+pipx install git+https://github.com/kgorlen/RunGraxPert.git
+```
 
 ## Configure Adobe Lightroom Classic
 
@@ -129,6 +109,7 @@ This project is distributed under the GNU GPL-3.0-or-later license. See `LICENSE
 ### See Also
 
 - [GraXpert](https://graxpert.com/)
+- [RunGraXpert Repository](https://github.com/kgorlen/RunGraxPert)
 
 ## Author
 

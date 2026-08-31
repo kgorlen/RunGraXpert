@@ -8,7 +8,6 @@ import platform
 import subprocess
 import sys
 import tempfile
-import time
 from itertools import count
 from pathlib import Path
 from typing import NoReturn
@@ -194,48 +193,6 @@ def prompt_for_options() -> None:
         print("Please enter 'y' or 'n'.")
 
 
-def read_fits(path: Path) -> np.ndarray:
-    """
-    Read FITS image data.
-
-    GraXpert can briefly leave the output file locked on Windows immediately after
-    the process exits. Retry a few times for the transient WinError 32 condition
-    before surfacing the exception.
-
-    Args:
-        path (Path): Path to the FITS file.
-
-    Raises:
-        ValueError: If no image data is found.
-        PermissionError: If the FITS file remains locked after retries.
-
-    Returns:
-        np.ndarray: Image data as a numpy array.
-    """
-    data = None
-
-    for attempt in range(1, 11):
-        try:
-            data = fits.getdata(path, ext=0, memmap=False)
-            break
-        except PermissionError as exc:
-            winerror = getattr(exc, "winerror", None)
-            message = str(exc).lower()
-            if winerror != 32 and "being used by another process" not in message:
-                raise
-
-            time.sleep(0.25 * attempt)
-            continue
-    else:
-        raise PermissionError
-
-    if data is None:
-        raise ValueError(f"No image data found in:\n{path}")
-
-    data = np.asarray(data, dtype=np.float32)
-    return data
-
-
 def convert_fits_shape(data: np.ndarray, reference_shape: tuple) -> np.ndarray:
     """
     Convert FITS image shape to match TIFF image shape.
@@ -389,17 +346,21 @@ def main() -> None:
             cmd.extend(["-smoothing", str(ARGS.smoothing)])
 
         print_msg(f"Running: {' '.join(cmd)} ...")
-        result = subprocess.run(cmd, check=False)
-        if result.returncode != 0:
-            fatal_error(f"GraXpert failed with return code {result.returncode}")
-            if not corrected_fits.exists():
-                raise RuntimeError("Failed to generate GraXpert output.")
+        subprocess.run(cmd, check=True)
+        if not corrected_fits.exists():
+            raise RuntimeError("Failed to generate GraXpert output.")
 
-        corrected_float = read_fits(corrected_fits)
+        # corrected_float = read_fits(corrected_fits)
+        corrected_float = np.asarray(
+            fits.getdata(corrected_fits, ext=0, memmap=False), dtype=np.float32
+        )
         corrected_float = convert_fits_shape(corrected_float, input_shape)
 
         if ARGS.background:
-            background_float = read_fits(background_fits)
+            # background_float = read_fits(background_fits)
+            background_float = np.asarray(
+                fits.getdata(background_fits, ext=0, memmap=False), dtype=np.float32
+            )
             background_float = convert_fits_shape(background_float, input_shape)
             background_fits.unlink()
 

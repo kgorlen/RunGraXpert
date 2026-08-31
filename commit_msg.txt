@@ -1,6 +1,9 @@
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
-Remove StarNet processing -- does not improve results.
+rungraxpert.py:
+- read_fits(): Remove, unnecessary
+- main():
+  - Use subprocess.run(check=True)
 
-main():
-- Add --background, --interactive, --quiet, --smoothing, and --version options.
+README.md:
+  - Install from repo.
