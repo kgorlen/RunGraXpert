@@ -46,6 +46,10 @@ See [Python](https://www.python.org/downloads/).
 
 See [pipx](https://pypi.org/project/pipx/).
 
+## Install git
+
+See [git](https://git-scm.com/install/)
+
 ## Install GraPxert
 
 See [GraXpert Documentation](https://graxpert.com/docs/).
