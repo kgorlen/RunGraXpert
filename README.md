@@ -14,11 +14,10 @@ Run GraXpert from Lightroom Classic or as a command.
 
 ## Overview
 
-`rungraxpert` is a Python command-line wrapper for the GraXpert AI
-background-removal tool. It accepts a TIFF image, invokes GraXpert in CLI mode
-with --correction Subtraction, reads the generated FITS output, and saves a
-corrected TIFF image and, optionally, the extracted background to the original
-working directory.
+`rungraxpert` is a Python command-line wrapper for the **GraXpert** AI
+background-removal tool. It accepts a TIFF image, and generates a **Siril** script
+to run GraXpert with --correction Subtraction, saves the corrected TIFF image
+and, optionally, the extracted background to the original working directory.
 
 It can be configured as a Lightroom Classic External Editor.
 
@@ -31,7 +30,8 @@ It can be configured as a Lightroom Classic External Editor.
 ## Requirements
 
 - Python 3.12 or newer
-- GraXpert installed on the system
+- **GraXpert** installed on the system
+- **Siril** installed on the system
 - Required Python dependencies installed automatically by pip or pipx
 
 The package expects GraXpert to be installed at standard locations on Windows, MacOS, or Linux.
@@ -53,6 +53,10 @@ See [git](https://git-scm.com/install/)
 ## Install GraPxert
 
 See [GraXpert Documentation](https://graxpert.com/docs/).
+
+## Install Siril
+
+See [Siril](https://siril.org/)
 
 ## Install **rungraxpert**
 
@@ -113,6 +117,7 @@ This project is distributed under the GNU GPL-3.0-or-later license. See `LICENSE
 ### See Also
 
 - [GraXpert](https://graxpert.com/)
+- [Siril](https://siril.org/)
 - [RunGraXpert Repository](https://github.com/kgorlen/RunGraxPert)
 
 ## Author

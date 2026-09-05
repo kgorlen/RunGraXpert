@@ -30,6 +30,22 @@
             "args": "./Tests/test_sky_lzw.tif"
         },
         {
+            "name": "Python Debugger: Test rungraxpert test-mask.tif",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "./src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": "./Tests/test-mask.tif"
+        },
+        {
+            "name": "Python Debugger: Test rungraxpert test-grayscale.tif",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "./src/rungraxpert/rungraxpert.py",
+            "console": "integratedTerminal",
+            "args": "./Tests/test-grayscale.tif"
+        },
+        {
             "name": "Python Debugger: rungraxpert --no-interactive",
             "type": "debugpy",
             "request": "launch",

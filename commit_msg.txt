@@ -1,9 +1,8 @@
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 rungraxpert.py:
-- read_fits(): Remove, unnecessary
-- main():
-  - Use subprocess.run(check=True)
+  - Convert to run GraXpert via Siril, which converts TIFF and FITS files as
+  needed.
 
 README.md:
-  - Install from repo.
+  - Update for Siril.

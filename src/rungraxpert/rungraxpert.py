@@ -3,11 +3,12 @@ rungraxpert: Command-line wrapper for GraXpert.
 """
 
 import argparse
+import datetime
 import os
 import platform
+import shutil
 import subprocess
 import sys
-import tempfile
 from itertools import count
 from pathlib import Path
 from typing import NoReturn
@@ -15,33 +16,30 @@ from typing import NoReturn
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 """Path to directory containing this Python script."""
 sys.path.append(str(SCRIPT_DIR))
-"""Allow runstarnet CLI to import modules from script directory."""
+"""Allow rungraxpert CLI to import modules from script directory."""
 
 # pylint: disable=wrong-import-position
-import numpy as np
-import tifffile
 from __init__ import __version__  # pylint: disable=no-name-in-module
-from astropy.io import fits  # type: ignore[import-untyped]
-from skimage import util
 
 # pylint: enable=wrong-import-position
+
 
 # Global Constants
 
 SCRIPT_NAME: str = os.path.basename(__file__).split(".")[0]
 """Name of this script without .py extension."""
-GRAXPERT: Path
-"""Path to the GraXpert executable."""
+SIRIL: Path
+"""Path to the Siril executable."""
 
 
 # Global Variables
+
 ARGS: argparse.Namespace
 """Parsed command-line arguments."""
 
 
-def print_msg(msg: str = "") -> None:
-    """Print message if not in quiet mode."""
-
+def print_msg(msg: str) -> None:
+    """Print a message unless quiet mode is enabled."""
     if not ARGS.quiet:
         print(msg)
 
@@ -61,53 +59,63 @@ def fatal_error(msg: str) -> NoReturn:
     cleanup_and_exit(1)
 
 
-def set_graxpert_path() -> None:
-    """Set GRAXPERT to executable path.
+def set_siril_path() -> Path:
+    """Locate the Siril executable."""
 
-    Raises:
-        FileNotFoundError: GRAXPERT_PATH environment variable set, but file does not exist.
-        OSError: Unsupported operating system.
-        FileNotFoundError: GraXpert executable not found at default location.
-    """
+    if os.environ.get("SIRIL_PATH"):
+        candidate = Path(os.environ["SIRIL_PATH"])
+        if candidate.is_file():
+            return candidate
 
-    global GRAXPERT
+        fatal_error(f"SIRIL_PATH does not point to a valid executable:\n  {candidate}")
 
-    # 1. Check if an environment variable is set (allows custom overrides on any OS)
-    if env_path := os.environ.get("GRAXPERT_PATH"):
-        path = Path(env_path)
-        if path.exists():
-            GRAXPERT = path
-            return
-        raise FileNotFoundError(
-            f"GRAXPERT_PATH environment variable set to '{path}', but file does not exist."
-        )
-
-    # 2. Detect Operating System and set default paths
     system = platform.system()
 
+    candidates: list[Path] = []
+
     if system == "Windows":
-        # Standard user-level install directory for GraXpert on Windows
-        default_path = (
-            Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        candidates = [
+            Path(r"C:\Program Files\Siril\bin\siril-cli.exe"),
+            Path(r"C:\Program Files\Siril\bin\siril.exe"),
+            Path(r"C:\Program Files\Siril\siril-cli.exe"),
+            Path(r"C:\Program Files\Siril\siril.exe"),
+            Path(os.environ.get("LOCALAPPDATA", ""))
             / "Programs"
-            / "GraXpert"
-            / "GraXpert.exe"
-        )
-    elif system == "Darwin":  # macOS
-        default_path = Path("/Applications/GraXpert.app/Contents/MacOS/GraXpert")
-    elif system == "Linux":  # Linux
-        default_path = Path.home() / ".local" / "bin" / "GraXpert"
+            / "Siril"
+            / "bin"
+            / "siril-cli.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Siril" / "bin" / "siril.exe",
+        ]
+
+    elif system == "Darwin":
+        candidates = [
+            Path("/Applications/Siril.app/Contents/MacOS/siril"),
+            Path("/Applications/Siril.app/Contents/MacOS/siril-cli"),
+        ]
+
     else:
-        raise OSError(f"Unsupported operating system: {system}. Please set GRAXPERT_PATH manually.")
+        candidates = [
+            Path("/usr/bin/siril-cli"),
+            Path("/usr/local/bin/siril-cli"),
+            Path("/usr/bin/siril"),
+            Path("/usr/local/bin/siril"),
+        ]
 
-    if not default_path.exists():
-        raise FileNotFoundError(
-            f"GraXpert executable not found at default location: {default_path}\n"
-            "Please install GraXpert there or set the GRAXPERT_PATH environment variable."
-        )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
 
-    GRAXPERT = default_path
-    return
+    executable = shutil.which("siril-cli")
+    if executable:
+        return Path(executable)
+
+    executable = shutil.which("siril")
+    if executable:
+        return Path(executable)
+
+    fatal_error(
+        "Could not locate Siril.\nSet the SIRIL_PATH environment variable to the Siril executable."
+    )
 
 
 def output_files(infile: Path, *outfiles: Path) -> list[Path]:
@@ -193,51 +201,110 @@ def prompt_for_options() -> None:
         print("Please enter 'y' or 'n'.")
 
 
-def convert_fits_shape(data: np.ndarray, reference_shape: tuple) -> np.ndarray:
-    """
-    Convert FITS image shape to match TIFF image shape.
-
-    Args:
-        data (np.ndarray): FITS image data.
-        reference_shape (tuple): Reference shape for TIFF image.
-
-    Returns:
-        np.ndarray: Converted image data.
-
-    GraXpert stores RGB FITS as (3,H,W), while TIFF
-    representation is (H,W,3).
-
-    Raises:
-        ValueError: If the image dimensions do not match.
-    """
-
-    # Convert only when necessary.
-    if data.shape == reference_shape:
-        return data
-
-    if (
-        data.ndim == 3
-        and data.shape[0] == 3
-        and data.shape[1:] == reference_shape[:2]
-        and reference_shape[-1] == 3
-    ):
-        return np.moveaxis(data, 0, -1)
-
-    raise ValueError(
-        f"Image dimensions do not match:\n  TIFF: {reference_shape}\n  FITS: {data.shape}"
+def create_siril_script(
+    input_path: Path,
+    output_path: Path,
+    background_path: Path | None = None,
+) -> Path:
+    """Create the persistent Siril script for GraXpert processing."""
+    timestamp = datetime.datetime.now().strftime(  # noqa: DTZ005
+        "%Y%m%d_%H%M%S"
     )
 
+    script_path = input_path.parent / f"{SCRIPT_NAME}_{timestamp}.ssf"
 
-def main() -> None:
-    """Run GraXpert CLI on input TIFF file and convert FITS output to TIFF.
+    lines = [
+        "requires 1.4.0",
+        "",
+        f'load "{input_path.resolve()}"',
+        "",
+    ]
 
-    Raises:
-        FileNotFoundError: GraXpert not found.
-        FileNotFoundError: Input file not found.
-        ValueError: Input file is not a valid TIFF file.
-        RuntimeError: Failed to generate GraXpert output.
-    """
-    parser = argparse.ArgumentParser(description=("Command-line wrapper for GraXpert"))
+    command = "pyscript GraXpert-AI.py -bge -correction=subtraction"
+
+    if ARGS.smoothing is not None:
+        command += f" -smoothing={ARGS.smoothing}"
+
+    if background_path:
+        command += " -keep_bg"
+
+    lines.extend(
+        [
+            command,
+            "",
+            # savetif appends .tif, so omit the extension.
+            f'savetif "{output_path.with_suffix("").resolve()}" -deflate',
+            "",
+        ]
+    )
+
+    if background_path:
+        # GraXpert-AI creates:
+        #   <input stem>_bg<configured Siril FITS extension>
+        #
+        # Omit the extension here. Siril's load command will resolve
+        # the appropriate FITS extension.
+        background_base = input_path.with_name(f"{input_path.stem}_bg")
+
+        lines.extend(
+            [
+                f'load "{background_base.resolve()}"',
+                "",
+                # savetif appends .tif, so omit the extension.
+                f'savetif "{background_path.with_suffix("").resolve()}" -deflate',
+                "",
+            ]
+        )
+
+    script_path.write_text(
+        "\n".join(lines),
+        encoding="utf-8",
+    )
+
+    return script_path
+
+
+def run_siril(script_path: Path, working_directory: Path) -> int:
+    """Run Siril with the supplied script."""
+    command = [
+        str(SIRIL),
+        "-d",
+        str(working_directory),
+        "-s",
+        str(script_path),
+    ]
+
+    print_msg("\nLaunching Siril...\n")
+    print_msg("Siril command:")
+
+    if platform.system() == "Windows":
+        display_command = " ".join(
+            f'"{argument}"' if " " in argument else argument for argument in command
+        )
+        print_msg(f"  {display_command}")
+    else:
+        print_msg(f"  {' '.join(command)}")
+
+    print()
+
+    try:
+        result = subprocess.run(
+            command,
+            check=False,
+            stdout=subprocess.DEVNULL if ARGS.quiet else None,
+            stderr=subprocess.DEVNULL if ARGS.quiet else None,
+        )
+    except OSError as exc:
+        fatal_error(f"Unable to launch Siril:\n{exc}")
+
+    return result.returncode
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line argument parser."""
+    parser = argparse.ArgumentParser(
+        description=("Run GraXpert background extraction through Siril.")
+    )
 
     parser.add_argument(
         "--background",
@@ -268,119 +335,97 @@ def main() -> None:
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("input", type=Path, nargs=1, help="16-bit TIFF image input file")
 
-    global ARGS
+    return parser
+
+
+def main() -> None:
+    """Main program."""
+    global ARGS, SIRIL
+
+    parser = build_parser()
     ARGS = parser.parse_args()
-    """Parsed command-line arguments."""
 
-    print_msg(f"GraXpert Wrapper Version {__version__}")
-
-    set_graxpert_path()
-
-    input_path: Path = ARGS.input[0].resolve()
+    input_path = Path(ARGS.input[0]).expanduser().resolve()
     """Path to the input TIFF file."""
+    corrected_path: Path
+    """Path to the corrected TIFF file."""
+    background_path: Path | None = None
+    """Path to the optional background TIFF file."""
 
     if not input_path.exists():
-        raise FileNotFoundError(f"Input file not found:\n{input_path}")
+        fatal_error(f"Input file does not exist:\n  {input_path}")
+
+    if not input_path.is_file():
+        fatal_error(f"Input path is not a file:\n  {input_path}")
 
     if input_path.suffix.lower() not in (".tif", ".tiff"):
-        raise ValueError("Input must be a TIFF file.")
+        fatal_error(f"Input file must be a TIFF image:\n  {input_path}")
+
+    if ARGS.smoothing is not None and not 0.0 <= ARGS.smoothing <= 1.0:
+        fatal_error("Smoothing must be between 0.0 and 1.0.")
+
+    SIRIL = set_siril_path()
 
     if ARGS.interactive:
         prompt_for_options()
 
-    workdir: Path = input_path.parent
-    stem: str = input_path.stem
-    input_shape: tuple[int, ...]
-    """Shape of the input TIFF file."""
-    corrected_tif: Path = workdir / f"{stem}_graxpert.tif"
-    """Path to TIFF file with background removed."""
-    background_tif: Path = workdir / f"{stem}_graxpert_background.tif"
-    """Path to TIFF file containing the generated background model."""
-    corrected_float: np.ndarray
-    """Original image with background removed as normalized float32 array."""
-    background_float: np.ndarray
-    """Generated background model as normalized float32 array."""
-
-    corrected_tif, background_tif = output_files(input_path, corrected_tif, background_tif)
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-        corrected_fits: Path = Path(temp_dir) / f"{stem}_graxpert.fits"
-        """Path to GraXpert FITS output file with background removed."""
-        background_fits: Path = Path(temp_dir) / f"{stem}_graxpert_background.fits"
-        """Path to GraXpert FITS output file containing the generated background model."""
-
-        with tifffile.TiffFile(input_path) as tif:
-            if tif.pages[0].dtype != np.uint16:
-                raise ValueError(
-                    f"GraXpert requires 16-bit unsigned TIFF, actual dtype: {tif.pages[0].dtype}"
-                )
-
-            input_shape = tif.pages[0].shape
-            if len(input_shape) not in (2, 3):
-                raise ValueError(f"Unsupported image dimensions:\n{input_shape}")
-
-            # If original is grayscale, make it H,W,1.
-            if len(input_shape) == 2:
-                input_shape = input_shape + (1,)
-
-            # GraXpert requires an uncompressed TIFF
-            if tif.pages[0].compression != tifffile.COMPRESSION.NONE:
-                data = tifffile.imread(input_path)
-                input_path = Path(temp_dir) / f"{stem}_uncompressed.tif"
-                tifffile.imwrite(input_path, data, compression='none')
-
-        cmd: list[str] = [
-            str(GRAXPERT),
-            str(input_path),
-            "-cli",
-            "-correction",
-            "Subtraction",
-            "-output",
-            str(corrected_fits.with_suffix("")),
-        ]
-
-        if ARGS.background:
-            cmd.extend(["-bg"])
-
-        if ARGS.smoothing is not None:
-            cmd.extend(["-smoothing", str(ARGS.smoothing)])
-
-        print_msg(f"Running: {' '.join(cmd)} ...")
-        subprocess.run(cmd, check=True)
-        if not corrected_fits.exists():
-            raise RuntimeError("Failed to generate GraXpert output.")
-
-        # corrected_float = read_fits(corrected_fits)
-        corrected_float = np.asarray(
-            fits.getdata(corrected_fits, ext=0, memmap=False), dtype=np.float32
-        )
-        corrected_float = convert_fits_shape(corrected_float, input_shape)
-
-        if ARGS.background:
-            # background_float = read_fits(background_fits)
-            background_float = np.asarray(
-                fits.getdata(background_fits, ext=0, memmap=False), dtype=np.float32
-            )
-            background_float = convert_fits_shape(background_float, input_shape)
-            background_fits.unlink()
-
-    # FITS files can contain NaN values or unusual floating-point ranges.
-    corrected_float = np.nan_to_num(corrected_float, posinf=1.0, neginf=0.0)
-
-    # Scale the data appropriately for a TIFF file. If FITS is 32-bit float
-    # or 16-bit, convert it safely using skimage.img_as_uint for 16-bit
-    # TIFFs.
-    tiff_data = util.img_as_uint(corrected_float)
-
-    # Save as a compressed TIFF file
-    tifffile.imwrite(corrected_tif, tiff_data, compression="deflate")
-    print_msg(f"Generated corrected image: {corrected_tif}")
-
     if ARGS.background:
-        background_float = np.nan_to_num(background_float, posinf=1.0, neginf=0.0)  # type: ignore
-        tiff_data = util.img_as_uint(background_float)
-        tifffile.imwrite(background_tif, tiff_data, compression="deflate")
-        print_msg(f"Generated background image: {background_tif}")
+        corrected_path, background_path = output_files(
+            input_path,
+            input_path.with_name(f"{input_path.stem}_graxpert.tif"),
+            input_path.with_name(f"{input_path.stem}_graxpert_background.tif"),
+        )
+    else:
+        corrected_path = output_files(
+            input_path,
+            input_path.with_name(f"{input_path.stem}_graxpert.tif"),
+        )[0]
+
+    siril_script = create_siril_script(input_path, corrected_path, background_path)
+
+    print_msg(f"Input:       {input_path}")
+    print_msg(f"Smoothing:   {ARGS.smoothing}")
+    print_msg(f"Corrected:   {corrected_path}")
+    if background_path:
+        print_msg(f"Background:  {background_path}")
+    print_msg(f"Siril script: {siril_script}")
+
+    return_code = run_siril(
+        siril_script,
+        input_path.parent,
+    )
+
+    if return_code != 0:
+        fatal_error(f"Siril exited with return code {return_code}.")
+
+    if not corrected_path.exists():
+        fatal_error(
+            f"Siril completed, but the corrected TIFF was not created:\n  {corrected_path}\n\n"
+        )
+
+    if background_path:
+        if not background_path.exists():
+            fatal_error(
+                f"Siril completed, but the background TIFF was not created:\n  {background_path}\n\n"
+            )
+
+        # Remove the GraXpert-generated FITS file, if it exists. GraXpert
+        # creates a FITS file with the same stem as the input TIFF, but with a
+        # "_bg" suffix. The extension is determined by Siril's configuration
+        # (".fit", ".fits", or ".fts").
+        for extension in (".fit", ".fits", ".fts"):
+            background_fits = input_path.with_name(f"{input_path.stem}_bg{extension}")
+            if background_fits.exists():
+                background_fits.unlink()
+                break
+
+    print_msg("\nGraXpert processing completed successfully.")
+    print_msg(f"Corrected TIFF: {corrected_path}")
+
+    if background_path:
+        print_msg(f"Background TIFF: {background_path}")
+
+    print_msg(f"Siril script retained: {siril_script}")
 
 
 def cli() -> None:
