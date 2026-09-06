@@ -1,5 +1,5 @@
 """
-rungraxpert: Command-line wrapper for GraXpert.
+rungraxpert: Command-line wrapper for GraXpert via Siril.
 """
 
 import argparse
@@ -119,7 +119,16 @@ def set_siril_path() -> Path:
 
 
 def output_files(infile: Path, *outfiles: Path) -> list[Path]:
-    """Return output filename list based on the input file name."""
+    """Return output filename list based on the input file name.
+
+    Args:
+        infile (Path): Input file path.
+        *outfiles (Path): Output file paths.
+
+    Returns:
+        list[Path]: List of output file paths with _n suffixes added if
+        necessary to prevent overwriting.
+    """
 
     out_files: list[Path] = list(outfiles)
     """Updated list of output file paths."""
@@ -206,14 +215,23 @@ def create_siril_script(
     output_path: Path,
     background_path: Path | None = None,
 ) -> Path:
-    """Create the persistent Siril script for GraXpert processing."""
+    """Create the persistent Siril script for GraXpert processing.
+
+    Args:
+        input_path (Path): Path to the input TIFF file.
+        output_path (Path): Path to the output file.
+        background_path (Path | None): Path to the background file, if applicable.
+
+    Returns:
+        Path: Path to the created Siril script file.
+    """
     timestamp = datetime.datetime.now().strftime(  # noqa: DTZ005
         "%Y%m%d_%H%M%S"
     )
 
-    script_path = input_path.parent / f"{SCRIPT_NAME}_{timestamp}.ssf"
+    script_path: Path = input_path.parent / f"{SCRIPT_NAME}_{timestamp}.ssf"
 
-    lines = [
+    lines: list[str] = [
         "requires 1.4.0",
         "",
         f'load "{input_path.resolve()}"',
@@ -240,7 +258,7 @@ def create_siril_script(
 
     if background_path:
         # GraXpert-AI creates:
-        #   <input stem>_bg<configured Siril FITS extension>
+        #   <input stem>_bg.<configured Siril FITS extension>
         #
         # Omit the extension here. Siril's load command will resolve
         # the appropriate FITS extension.
@@ -265,8 +283,16 @@ def create_siril_script(
 
 
 def run_siril(script_path: Path, working_directory: Path) -> int:
-    """Run Siril with the supplied script."""
-    command = [
+    """Run Siril with the supplied script.
+
+    Args:
+        script_path (Path): Path to the Siril script file.
+        working_directory (Path): Directory where Siril will run.
+
+    Returns:
+        int: Return code from the Siril process.
+    """
+    command: list[str] = [
         str(SIRIL),
         "-d",
         str(working_directory),
@@ -301,7 +327,11 @@ def run_siril(script_path: Path, working_directory: Path) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the command-line argument parser."""
+    """Build the command-line argument parser.
+
+    Returns:
+        argparse.ArgumentParser: Configured argument parser.
+    """
     parser = argparse.ArgumentParser(
         description=("Run GraXpert background extraction through Siril.")
     )
@@ -340,9 +370,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Main program."""
+
     global ARGS, SIRIL
 
-    parser = build_parser()
+    parser: argparse.ArgumentParser = build_parser()
     ARGS = parser.parse_args()
 
     input_path = Path(ARGS.input[0]).expanduser().resolve()

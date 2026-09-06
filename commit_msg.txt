@@ -1,8 +1,0 @@
-__version__ = "0.4.0"
-
-rungraxpert.py:
-  - Convert to run GraXpert via Siril, which converts TIFF and FITS files as
-  needed.
-
-README.md:
-  - Update for Siril.
